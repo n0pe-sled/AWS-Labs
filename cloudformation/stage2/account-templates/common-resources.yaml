@@ -1,0 +1,219 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Shared providers for AWS Labs account-level templates.
+
+Parameters:
+  ProviderNamePrefix:
+    Type: String
+    Default: aws-labs
+    AllowedPattern: '^[a-zA-Z0-9-]+$'
+
+Resources:
+  SecureParameterProviderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProviderNamePrefix}-secure-parameter-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: secure-parameter-provider
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:DeleteParameter
+                  - ssm:PutParameter
+                Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/*'
+
+  SecureParameterProviderFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProviderNamePrefix}-secure-parameter'
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt SecureParameterProviderRole.Arn
+      Code:
+        ZipFile: |
+          import json
+          import urllib.request
+          import boto3
+
+          ssm = boto3.client("ssm")
+
+          def send(event, context, status, data, physical_id):
+              body = json.dumps(
+                  {
+                      "Status": status,
+                      "Reason": f"See CloudWatch Logs: {context.log_stream_name}",
+                      "PhysicalResourceId": physical_id or context.log_stream_name,
+                      "StackId": event["StackId"],
+                      "RequestId": event["RequestId"],
+                      "LogicalResourceId": event["LogicalResourceId"],
+                      "Data": data,
+                  }
+              ).encode("utf-8")
+              request = urllib.request.Request(
+                  event["ResponseURL"],
+                  data=body,
+                  headers={"content-type": "", "content-length": str(len(body))},
+                  method="PUT",
+              )
+              urllib.request.urlopen(request)
+
+          def handler(event, context):
+              props = event.get("ResourceProperties", {})
+              name = props["Name"]
+              try:
+                  if event["RequestType"] in ("Create", "Update"):
+                      ssm.put_parameter(
+                          Name=name,
+                          Value=props["Value"],
+                          Type="SecureString",
+                          Overwrite=True,
+                          Tags=[
+                              {"Key": "Project", "Value": "AWS-Labs"},
+                              {"Key": "ManagedBy", "Value": "CloudFormation"},
+                              {"Key": "Lab", "Value": props.get("LabName", "Unknown")},
+                          ],
+                      )
+                  elif event["RequestType"] == "Delete":
+                      try:
+                          ssm.delete_parameter(Name=name)
+                      except ssm.exceptions.ParameterNotFound:
+                          pass
+                  send(event, context, "SUCCESS", {"Name": name}, name)
+              except Exception as exc:
+                  send(event, context, "FAILED", {"Error": str(exc)}, name)
+
+  CleanupProviderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProviderNamePrefix}-cleanup-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: iam-cleanup-provider
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - iam:DeleteAccessKey
+                  - iam:DeleteLoginProfile
+                  - iam:DeletePolicyVersion
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:GetLoginProfile
+                  - iam:ListAccessKeys
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListPolicyVersions
+                  - iam:ListRolePolicies
+                Resource: '*'
+
+  CleanupProviderFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProviderNamePrefix}-iam-cleanup'
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt CleanupProviderRole.Arn
+      Code:
+        ZipFile: |
+          import json
+          import urllib.request
+          import boto3
+
+          iam = boto3.client("iam")
+
+          def send(event, context, status, data, physical_id):
+              body = json.dumps(
+                  {
+                      "Status": status,
+                      "Reason": f"See CloudWatch Logs: {context.log_stream_name}",
+                      "PhysicalResourceId": physical_id or context.log_stream_name,
+                      "StackId": event["StackId"],
+                      "RequestId": event["RequestId"],
+                      "LogicalResourceId": event["LogicalResourceId"],
+                      "Data": data,
+                  }
+              ).encode("utf-8")
+              request = urllib.request.Request(
+                  event["ResponseURL"],
+                  data=body,
+                  headers={"content-type": "", "content-length": str(len(body))},
+                  method="PUT",
+              )
+              urllib.request.urlopen(request)
+
+          def detach_role_policies(role_name):
+              response = iam.list_attached_role_policies(RoleName=role_name)
+              for item in response.get("AttachedPolicies", []):
+                  iam.detach_role_policy(RoleName=role_name, PolicyArn=item["PolicyArn"])
+
+          def delete_role_inline_policies(role_name):
+              response = iam.list_role_policies(RoleName=role_name)
+              for name in response.get("PolicyNames", []):
+                  iam.delete_role_policy(RoleName=role_name, PolicyName=name)
+
+          def delete_user_credentials(user_name):
+              response = iam.list_access_keys(UserName=user_name)
+              for key in response.get("AccessKeyMetadata", []):
+                  iam.delete_access_key(UserName=user_name, AccessKeyId=key["AccessKeyId"])
+              try:
+                  iam.get_login_profile(UserName=user_name)
+                  iam.delete_login_profile(UserName=user_name)
+              except iam.exceptions.NoSuchEntityException:
+                  pass
+
+          def delete_policy_versions(policy_arn):
+              response = iam.list_policy_versions(PolicyArn=policy_arn)
+              for version in response.get("Versions", []):
+                  if not version.get("IsDefaultVersion"):
+                      iam.delete_policy_version(
+                          PolicyArn=policy_arn,
+                          VersionId=version["VersionId"],
+                      )
+
+          def handler(event, context):
+              props = event.get("ResourceProperties", {})
+              action = props.get("Action")
+              physical_id = props.get("PhysicalId", action or "cleanup")
+              try:
+                  if event["RequestType"] == "Delete":
+                      if action == "DetachRolePolicies":
+                          detach_role_policies(props["RoleName"])
+                      elif action == "DeleteRoleInlinePolicies":
+                          delete_role_inline_policies(props["RoleName"])
+                      elif action == "DeleteUserCredentials":
+                          delete_user_credentials(props["UserName"])
+                      elif action == "DeletePolicyVersions":
+                          delete_policy_versions(props["PolicyArn"])
+                  send(event, context, "SUCCESS", {}, physical_id)
+              except Exception as exc:
+                  send(event, context, "FAILED", {"Error": str(exc)}, physical_id)
+
+Outputs:
+  SecureParameterProviderArn:
+    Value: !GetAtt SecureParameterProviderFunction.Arn
+    Export:
+      Name: !Sub '${ProviderNamePrefix}-SecureParameterProviderArn'
+  CleanupProviderArn:
+    Value: !GetAtt CleanupProviderFunction.Arn
+    Export:
+      Name: !Sub '${ProviderNamePrefix}-IamCleanupProviderArn'

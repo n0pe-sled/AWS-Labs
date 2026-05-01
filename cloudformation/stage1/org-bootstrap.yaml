@@ -1,0 +1,201 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Bootstrap a workshop organization, OU, three member accounts, and the shared artifact bucket.
+
+Parameters:
+  WorkshopOuName:
+    Type: String
+    Default: Workshop
+  AccountNamePrefix:
+    Type: String
+    Default: AWS-Labs
+  DevAccountEmail:
+    Type: String
+  StagingAccountEmail:
+    Type: String
+  ProductionAccountEmail:
+    Type: String
+  ArtifactBucketName:
+    Type: String
+    Default: ''
+
+Conditions:
+  UseCustomArtifactBucketName: !Not [!Equals [!Ref ArtifactBucketName, '']]
+
+Resources:
+  Organization:
+    Type: AWS::Organizations::Organization
+    Properties:
+      FeatureSet: ALL
+
+  WorkshopOu:
+    Type: AWS::Organizations::OrganizationalUnit
+    Properties:
+      Name: !Ref WorkshopOuName
+      ParentId: !GetAtt Organization.RootId
+
+  DevAccount:
+    Type: AWS::Organizations::Account
+    DependsOn: WorkshopOu
+    Properties:
+      AccountName: !Sub '${AccountNamePrefix}-Dev'
+      Email: !Ref DevAccountEmail
+      ParentIds:
+        - !Ref WorkshopOu
+      RoleName: OrganizationAccountAccessRole
+      Tags:
+        - Key: Environment
+          Value: Dev
+        - Key: Project
+          Value: AWS-Labs
+
+  StagingAccount:
+    Type: AWS::Organizations::Account
+    DependsOn: DevAccount
+    Properties:
+      AccountName: !Sub '${AccountNamePrefix}-Staging'
+      Email: !Ref StagingAccountEmail
+      ParentIds:
+        - !Ref WorkshopOu
+      RoleName: OrganizationAccountAccessRole
+      Tags:
+        - Key: Environment
+          Value: Staging
+        - Key: Project
+          Value: AWS-Labs
+
+  ProductionAccount:
+    Type: AWS::Organizations::Account
+    DependsOn: StagingAccount
+    Properties:
+      AccountName: !Sub '${AccountNamePrefix}-Production'
+      Email: !Ref ProductionAccountEmail
+      ParentIds:
+        - !Ref WorkshopOu
+      RoleName: OrganizationAccountAccessRole
+      Tags:
+        - Key: Environment
+          Value: Production
+        - Key: Project
+          Value: AWS-Labs
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !If
+        - UseCustomArtifactBucketName
+        - !Ref ArtifactBucketName
+        - !Sub 'aws-labs-artifacts-${AWS::AccountId}-${AWS::Region}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Project
+          Value: AWS-Labs
+        - Key: ManagedBy
+          Value: CloudFormation
+
+  OrganizationsAccessRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: aws-labs-organizations-access-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: activate-cloudformation-organizations-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - cloudformation:ActivateOrganizationsAccess
+                Resource: '*'
+
+  OrganizationsAccessFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: aws-labs-activate-organizations-access
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt OrganizationsAccessRole.Arn
+      Code:
+        ZipFile: |
+          import json
+          import urllib.request
+          import boto3
+
+          cloudformation = boto3.client("cloudformation")
+
+          def send(event, context, status, data, physical_id):
+              body = json.dumps(
+                  {
+                      "Status": status,
+                      "Reason": f"See CloudWatch Logs: {context.log_stream_name}",
+                      "PhysicalResourceId": physical_id or context.log_stream_name,
+                      "StackId": event["StackId"],
+                      "RequestId": event["RequestId"],
+                      "LogicalResourceId": event["LogicalResourceId"],
+                      "Data": data,
+                  }
+              ).encode("utf-8")
+              request = urllib.request.Request(
+                  event["ResponseURL"],
+                  data=body,
+                  headers={"content-type": "", "content-length": str(len(body))},
+                  method="PUT",
+              )
+              urllib.request.urlopen(request)
+
+          def handler(event, context):
+              physical_id = "aws-labs-organizations-access"
+              try:
+                  if event["RequestType"] in ("Create", "Update"):
+                      cloudformation.activate_organizations_access()
+                  send(event, context, "SUCCESS", {}, physical_id)
+              except Exception as exc:
+                  if "AlreadyExistsException" in str(exc):
+                      send(event, context, "SUCCESS", {}, physical_id)
+                  else:
+                      send(
+                          event,
+                          context,
+                          "FAILED",
+                          {"Error": str(exc)},
+                          physical_id,
+                      )
+
+  ActivateOrganizationsAccess:
+    Type: Custom::ActivateOrganizationsAccess
+    DependsOn: Organization
+    Properties:
+      ServiceToken: !GetAtt OrganizationsAccessFunction.Arn
+
+Outputs:
+  OrganizationId:
+    Value: !Ref Organization
+  WorkshopOuId:
+    Value: !Ref WorkshopOu
+  DevAccountId:
+    Value: !Ref DevAccount
+  StagingAccountId:
+    Value: !Ref StagingAccount
+  ProductionAccountId:
+    Value: !Ref ProductionAccount
+  ArtifactBucketName:
+    Value: !Ref ArtifactBucket

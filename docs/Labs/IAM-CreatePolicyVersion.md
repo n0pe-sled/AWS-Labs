@@ -20,14 +20,13 @@ This module demonstrates the **CreatePolicyVersion** privilege escalation techni
    ```
 
 3. **Post-Exploitation**: The new policy version is automatically applied, granting the attacker elevated permissions to:
-   - Read IAM role information and tags
-   - Retrieve the flag from the flag holder role's tags
+   - Read the lab flag from SSM Parameter Store
+   - Decrypt the SecureString value returned by Systems Manager
 
 ## Resources Created
 
 - `aws_iam_policy.vulnerable_policy`: A customer-managed policy with limited initial permissions
-- `aws_iam_user.vulnerable_user`: An IAM user with the vulnerable policy attached
-- `aws_iam_access_key.vulnerable_user`: Access credentials for the lab user
+- `aws_iam_role.entry_role`: An IAM role with the vulnerable policy attached
 
 ## Initial Permissions
 
@@ -38,9 +37,8 @@ The user starts with:
 ## Target Permissions
 
 To retrieve the flag, you need:
-- `iam:GetRole` on the flag holder role
-- `iam:ListRoleTags` on the flag holder role
-- `iam:ListRoles` to discover roles
+- `ssm:GetParameter` on the lab flag parameter
+- `kms:Decrypt` for the SSM-managed key used to encrypt the flag
 
 ## Lab Goals
 

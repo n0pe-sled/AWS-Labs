@@ -44,10 +44,9 @@ This module demonstrates the **AttachRolePolicy** privilege escalation technique
 
 - `aws_iam_role.target_role`: A role with minimal initial permissions and a trust policy allowing the user to assume it
 - `aws_iam_role_policy.target_role_initial`: Initial inline policy with minimal permissions
-- `aws_iam_user.vulnerable_user`: An IAM user with AttachRolePolicy and AssumeRole permissions
-- `aws_iam_user_policy.user_policy`: User policy granting the escalation vector
-- `aws_iam_policy.flag_access_policy`: A managed policy granting access to the flag (to be attached)
-- `aws_iam_access_key.vulnerable_user`: Access credentials for the lab user
+- `aws_iam_role.entry_role`: An IAM role with AttachRolePolicy and AssumeRole permissions
+- `aws_iam_role_policy.entry_role_policy`: Inline policy granting the escalation vector
+- `aws_iam_policy.flag_access_policy`: A managed policy granting access to the SSM flag parameter (to be attached)
 
 ## Initial Permissions
 
@@ -60,7 +59,7 @@ The user starts with:
 
 The target role initially has:
 - `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies` on itself only (truly minimal permissions)
-- **Does NOT have access to read the flag initially**
+- **Does NOT have access to read the flag parameter initially**
 
 ## Vulnerable Configuration
 
@@ -93,4 +92,3 @@ The goal is to:
 2. Attach a managed policy with elevated permissions to the target role
 3. Assume the role to gain those permissions
 4. Access the flag with the elevated privileges
-

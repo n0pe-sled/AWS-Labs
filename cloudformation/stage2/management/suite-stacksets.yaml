@@ -1,0 +1,275 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Deploy the full AWS Labs suite to all accounts in the workshop OU using StackSets.
+
+Parameters:
+  WorkshopOuId:
+    Type: String
+  TemplateBaseUrl:
+    Type: String
+  DeploymentRegion:
+    Type: String
+    Default: us-east-1
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  CreatePolicyVersionFlagValue:
+    Type: String
+    NoEcho: true
+  AssumeRoleFlagValue:
+    Type: String
+    NoEcho: true
+  PutUserPolicyFlagValue:
+    Type: String
+    NoEcho: true
+  AttachRolePolicyFlagValue:
+    Type: String
+    NoEcho: true
+  CreateCredentialsFlagValue:
+    Type: String
+    NoEcho: true
+  UpdateAssumeRolePolicyFlagValue:
+    Type: String
+    NoEcho: true
+
+Resources:
+  CommonResourcesStackSet:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: aws-labs-suite-common
+      Description: Shared providers for the AWS Labs suite
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: ProviderNamePrefix
+          ParameterValue: aws-labs-suite
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/common-resources.yaml'
+
+  CreatePolicyVersionStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-createpolicyversion
+      Description: AWS Labs CreatePolicyVersion module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref CreatePolicyVersionFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/createpolicyversion.yaml'
+
+  AssumeRoleStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-assumerole
+      Description: AWS Labs AssumeRole module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref AssumeRoleFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/assumerole.yaml'
+
+  PutUserPolicyStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-putuserpolicy
+      Description: AWS Labs PutUserPolicy module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref PutUserPolicyFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/putuserpolicy.yaml'
+
+  AttachRolePolicyStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-attachrolepolicy
+      Description: AWS Labs AttachRolePolicy module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref AttachRolePolicyFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/attachrolepolicy.yaml'
+
+  CreateCredentialsStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-createcredentials
+      Description: AWS Labs CreateCredentials module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref CreateCredentialsFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/createcredentials.yaml'
+
+  UpdateAssumeRolePolicyStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: aws-labs-updateassumerolepolicy
+      Description: AWS Labs UpdateAssumeRolePolicy module
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref UpdateAssumeRolePolicyFlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: aws-labs-suite-SecureParameterProviderArn
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: aws-labs-suite-IamCleanupProviderArn
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/updateassumerolepolicy.yaml'
+
+Outputs:
+  CommonStackSetName:
+    Value: aws-labs-suite-common

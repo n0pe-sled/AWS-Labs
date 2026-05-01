@@ -20,12 +20,12 @@ This is particularly dangerous when:
 
 ### Resources Created
 
-1. **Privileged Role** (`specter-lab-updateassumerolepolicy-privileged`)
-   - Has permission to read the flag from the IAM role tags
+1. **Privileged Role** (`aws-lab-updateassumerolepolicy-privileged`)
+   - Has permission to read the flag from SSM Parameter Store
    - Initial trust policy denies all principals from assuming it
    - Can be modified by the vulnerable user
 
-2. **Vulnerable User** (`specter-lab-updateassumerolepolicy-user`)
+2. **Vulnerable User** (`aws-lab-updateassumerolepolicy-user`)
    - Has `iam:UpdateAssumeRolePolicy` on the privileged role (**escalation vector**)
    - Has `sts:AssumeRole` to assume roles after modifying trust policies
    - Has IAM read permissions to discover roles and policies
@@ -57,13 +57,13 @@ The vulnerable user has the following policy:
       "Sid": "EscalationVectorUpdateAssumeRolePolicy",
       "Effect": "Allow",
       "Action": ["iam:UpdateAssumeRolePolicy"],
-      "Resource": "arn:aws:iam::ACCOUNT:role/specter-lab-updateassumerolepolicy-privileged"
+      "Resource": "arn:aws:iam::ACCOUNT:role/aws-lab-updateassumerolepolicy-privileged"
     },
     {
       "Sid": "AssumeModifiedRole",
       "Effect": "Allow",
       "Action": ["sts:AssumeRole"],
-      "Resource": "arn:aws:iam::ACCOUNT:role/specter-lab-updateassumerolepolicy-privileged"
+      "Resource": "arn:aws:iam::ACCOUNT:role/aws-lab-updateassumerolepolicy-privileged"
     }
   ]
 }

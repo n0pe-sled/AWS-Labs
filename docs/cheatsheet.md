@@ -221,16 +221,13 @@ aws iam update-assume-role-policy \
   --policy-document file://trust-policy.json
 ```
 
-### Role Tags
+### Parameter Store Flags
 
 ```bash
-# List tags on a role
-aws iam list-role-tags --role-name myrole | jq
-
-# Get specific tag value from a role
-aws iam get-role \
-  --role-name myrole \
-  --query 'Role.Tags[?Key==`flag`].Value' \
+# Get a lab flag from SSM Parameter Store
+aws ssm get-parameter \
+  --name /aws-labs/aws-lab/<labname>/flag \
+  --with-decryption \
   --output text
 ```
 
@@ -477,9 +474,9 @@ aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=CreatePolicyVersion \
   --max-results 10 | jq
 
-# Detect PutUserPolicy events
+# Detect PutRolePolicy events
 aws cloudtrail lookup-events \
-  --lookup-attributes AttributeKey=EventName,AttributeValue=PutUserPolicy \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=PutRolePolicy \
   --max-results 10 | jq
 
 # Detect AssumeRole events
@@ -509,7 +506,7 @@ fields @timestamp, userIdentity.arn, requestParameters.roleName, requestParamete
 
 # Detect inline policy modifications
 fields @timestamp, userIdentity.arn, requestParameters.userName, requestParameters.policyDocument
-| filter eventName = "PutUserPolicy"
+| filter eventName = "PutRolePolicy"
 | sort @timestamp desc
 
 # Detect policy version creation

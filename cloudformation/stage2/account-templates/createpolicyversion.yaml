@@ -1,0 +1,154 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AWS Labs - IAM privilege escalation via CreatePolicyVersion.
+
+Parameters:
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  FlagValue:
+    Type: String
+    NoEcho: true
+  SecureParameterProviderExportName:
+    Type: String
+  IamCleanupProviderExportName:
+    Type: String
+
+Resources:
+  FlagParameter:
+    Type: Custom::SecureParameter
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref SecureParameterProviderExportName
+      Name: !Sub '/aws-labs/${LabPrefix}/createpolicyversion/flag'
+      Value: !Ref FlagValue
+      LabName: CreatePolicyVersion
+
+  VulnerablePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-createpolicyversion-policy'
+      Description: Vulnerable policy for CreatePolicyVersion privilege escalation lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DescribeSelf
+            Effect: Allow
+            Action:
+              - iam:GetUser
+              - iam:ListAttachedUserPolicies
+              - iam:ListUserPolicies
+              - iam:GetPolicy
+              - iam:GetPolicyVersion
+              - iam:ListPolicyVersions
+            Resource: '*'
+          - Sid: EscalationVector
+            Effect: Allow
+            Action:
+              - iam:CreatePolicyVersion
+            Resource: !Sub 'arn:${AWS::Partition}:iam::*:policy/${LabPrefix}-createpolicyversion-policy'
+      Roles:
+        - !Ref EntryRole
+
+  PermissionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-createpolicyversion-boundary'
+      Description: Permission boundary for CreatePolicyVersion lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowEscalationVector
+            Effect: Allow
+            Action:
+              - iam:CreatePolicyVersion
+            Resource: !Sub 'arn:${AWS::Partition}:iam::*:policy/${LabPrefix}-createpolicyversion-policy'
+          - Sid: AllowFlagRetrieval
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/createpolicyversion/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - iam:CreatePolicyVersion
+              - ssm:GetParameter
+              - kms:Decrypt
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  EntryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-createpolicyversion-entry'
+      Description: Entry role for CreatePolicyVersion privilege escalation lab
+      Path: /
+      PermissionsBoundary: !Ref PermissionBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Tags:
+        - Key: LabExercise
+          Value: CreatePolicyVersion
+
+  EscalatedPermissionsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-createpolicyversion-escalated'
+      Description: Permissions the user should gain after successful privilege escalation
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadFlagFromParameterStore
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/createpolicyversion/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+  PolicyVersionCleanup:
+    Type: Custom::PolicyVersionCleanup
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref IamCleanupProviderExportName
+      Action: DeletePolicyVersions
+      PolicyArn: !Ref VulnerablePolicy
+      PhysicalId: !Sub '${LabPrefix}-createpolicyversion-policy-versions'
+
+Outputs:
+  EntryRoleName:
+    Value: !Ref EntryRole
+  EntryRoleArn:
+    Value: !GetAtt EntryRole.Arn
+  VulnerablePolicyArn:
+    Value: !Ref VulnerablePolicy
+  VulnerablePolicyName:
+    Value: !Sub '${LabPrefix}-createpolicyversion-policy'
+  EscalatedPermissionsPolicyArn:
+    Value: !Ref EscalatedPermissionsPolicy
+  FlagParameterName:
+    Value: !Sub '/aws-labs/${LabPrefix}/createpolicyversion/flag'

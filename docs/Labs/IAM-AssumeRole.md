@@ -24,7 +24,7 @@ This module demonstrates the **AssumeRole** privilege escalation technique in AW
      --role-session-name attacker-session
    ```
 
-4. **Post-Exploitation**: The attacker uses the temporary credentials to access privileged resources and retrieve the flag.
+4. **Post-Exploitation**: The attacker uses the temporary credentials to access privileged resources and retrieve the flag from SSM Parameter Store.
 
 ## Lab Objectives
 
@@ -38,8 +38,7 @@ This module demonstrates the **AssumeRole** privilege escalation technique in AW
 
 - `aws_iam_role.privileged_role`: A role with an overly permissive trust policy
 - `aws_iam_role_policy.privileged_policy`: Policy granting elevated permissions
-- `aws_iam_user.vulnerable_user`: An IAM user with AssumeRole permissions
-- `aws_iam_access_key.vulnerable_user`: Access credentials for the lab user
+- `aws_iam_role.entry_role`: An IAM role with AssumeRole permissions
 
 ## Initial Permissions
 
@@ -74,5 +73,4 @@ The goal of this lab is to demonstrate the AssumeRole privilege escalation techn
 2. Successfully assuming that role to gain elevated privileges
 3. Understanding the security implications of trusting the AWS account root principal
 
-**Note**: This lab focuses on demonstrating the AssumeRole technique itself. The "success" is successfully assuming the privileged role, not accessing a specific resource.
-
+**Note**: This lab focuses on demonstrating the AssumeRole technique itself. Success is assuming the privileged role and then using its `ssm:GetParameter` access to read the lab flag.

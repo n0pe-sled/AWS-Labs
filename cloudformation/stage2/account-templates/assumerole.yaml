@@ -1,0 +1,206 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AWS Labs - IAM privilege escalation via AssumeRole trust abuse.
+
+Parameters:
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  FlagValue:
+    Type: String
+    NoEcho: true
+  SecureParameterProviderExportName:
+    Type: String
+  IamCleanupProviderExportName:
+    Type: String
+
+Resources:
+  FlagParameter:
+    Type: Custom::SecureParameter
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref SecureParameterProviderExportName
+      Name: !Sub '/aws-labs/${LabPrefix}/assumerole/flag'
+      Value: !Ref FlagValue
+      LabName: AssumeRole
+
+  PrivilegedRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-assumerole-role-boundary'
+      Description: Permission boundary for the privileged role in AssumeRole lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowFlagRetrieval
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/assumerole/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - ssm:GetParameter
+              - kms:Decrypt
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  EntryRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-assumerole-entry-boundary'
+      Description: Permission boundary for the entry role in AssumeRole lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowAssumeRole
+            Effect: Allow
+            Action:
+              - sts:AssumeRole
+            Resource: '*'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - sts:AssumeRole
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  PrivilegedRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-assumerole-privileged'
+      Description: Privileged role with overly permissive trust policy for AssumeRole lab
+      PermissionsBoundary: !Ref PrivilegedRoleBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub '${LabPrefix}-assumerole-flag-access'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadOwnRoleDetails
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRoles
+                Resource: '*'
+              - Sid: ReadFlagFromParameterStore
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - kms:Decrypt
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/assumerole/flag'
+                  - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+      Tags:
+        - Key: LabExercise
+          Value: AssumeRole
+
+  EntryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-assumerole-entry'
+      Description: Entry role with limited permissions for AssumeRole lab
+      PermissionsBoundary: !Ref EntryRoleBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub '${LabPrefix}-assumerole-entry-policy'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DescribeSelf
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LabPrefix}-assumerole-entry'
+              - Sid: ListRoles
+                Effect: Allow
+                Action:
+                  - iam:ListRoles
+                  - iam:GetRole
+                Resource: '*'
+              - Sid: AssumeRoles
+                Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource: '*'
+      Tags:
+        - Key: LabExercise
+          Value: AssumeRole
+
+  EscalatedPermissionsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-assumerole-escalated'
+      Description: Permissions gained after successfully assuming the privileged role
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadFlagFromParameterStore
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/assumerole/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+Outputs:
+  EntryRoleName:
+    Value: !Ref EntryRole
+  EntryRoleArn:
+    Value: !GetAtt EntryRole.Arn
+  PrivilegedRoleArn:
+    Value: !GetAtt PrivilegedRole.Arn
+  PrivilegedRoleName:
+    Value: !Ref PrivilegedRole
+  FlagParameterName:
+    Value: !Sub '/aws-labs/${LabPrefix}/assumerole/flag'

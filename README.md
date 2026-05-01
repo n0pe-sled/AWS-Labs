@@ -1,6 +1,6 @@
 # Specter AWS Lab - AWS Attack Paths Learning Environment
 
-A modular Terraform infrastructure-as-code project designed to create hands-on labs for learning AWS privilege escalation techniques and attack paths. Each module demonstrates a specific vulnerability or misconfiguration that can be exploited to escalate privileges and retrieve a flag.
+A modular AWS-native infrastructure-as-code project designed to create hands-on labs for learning AWS privilege escalation techniques and attack paths. Each module demonstrates a specific vulnerability or misconfiguration that can be exploited to escalate privileges and retrieve a flag.
 
 ## Disclaimer
 
@@ -14,19 +14,28 @@ This lab environment is designed for security researchers, cloud security profes
 ### Features
 
 - **Modular Design**: Enable/disable specific lab exercises independently
-- **GitHub Actions Integration**: One-click deployment and teardown via checkbox selection
-- **Remote State Management**: S3-backed Terraform state ensures proper resource tracking between runs
+- **GitHub Actions Integration**: Stage-based deployment and teardown from repository workflows
+- **AWS Native Deployment**: AWS Organizations, CloudFormation, StackSets, and SSM Parameter Store
 - **Educational Focus**: Detailed documentation with learning objectives and mitigation strategies
 - **Realistic Scenarios**: IAM principals have only the exact permissions needed for the attack
-- **Capture-the-Flag**: Successfully exploiting vulnerabilities reveals flags stored as IAM role tags
+- **Capture-the-Flag**: Successfully exploiting vulnerabilities reveals flags stored as SSM SecureString parameters
 - **Cost Effective**: Labs use only IAM resources (no EC2, RDS, etc.) and can be destroyed when not in use
 
 ## Prerequisites
 
-- AWS account with permissions to create IAM resources
+- AWS management account with permissions to create AWS Organizations accounts, StackSets, IAM resources, Lambda functions, S3 buckets, and SSM parameters
 - AWS IAM user with programmatic access (access key and secret key)
 - GitHub account (for forking and running GitHub Actions)
-- (Optional for local deployment) [Terraform](https://www.terraform.io/downloads) >= 1.0 or [OpenTofu](https://opentofu.org/)
+
+## Current Deployment Model
+
+The supported deployment path is now CloudFormation-only:
+
+1. Run `.github/workflows/deploy-stage1.yml` in a brand-new management account to create the AWS Organization, the `Workshop` OU, and the `Dev`, `Staging`, and `Production` member accounts.
+2. Run `.github/workflows/deploy-stage2.yml` to deploy either one lab module or the full lab suite across the three member accounts with CloudFormation StackSets.
+3. Run `.github/workflows/destroy-stage2.yml` to tear down an individual Stage 2 deployment or the full suite.
+
+Flags are stored in SSM Parameter Store as SecureString parameters under `/aws-labs/<lab-prefix>/<lab-name>/flag`.
 
 ## AWS CLI Cheatsheet
 
@@ -49,131 +58,15 @@ The easiest way to use this lab is to fork the repository and deploy labs using 
 
 Click the "Fork" button at the top right of this repository to create your own copy.
 
-#### 2. Create an AWS User with the Following Minimum Permissions:
+#### 2. Create an AWS User or Role for the Management Account
 
-```
-{
-    "Version": "2012-10-17",
-    "Statement": [
-        {
-            "Sid": "STS",
-            "Effect": "Allow",
-            "Action": [
-                "sts:GetCallerIdentity"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMRoles",
-            "Effect": "Allow",
-            "Action": [
-                "iam:CreateRole",
-                "iam:DeleteRole",
-                "iam:GetRole",
-                "iam:ListRoles",
-                "iam:ListInstanceProfilesForRole"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMRolePolicies",
-            "Effect": "Allow",
-            "Action": [
-                "iam:DeleteRolePolicy",
-                "iam:GetRolePolicy",
-                "iam:AttachRolePolicy",
-                "iam:DetachRolePolicy",
-                "iam:ListAttachedRolePolicies",
-                "iam:ListRolePolicies",
-                "iam:PutRolePolicy"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMManagedPolicies",
-            "Effect": "Allow",
-            "Action": [
-                "iam:CreatePolicy",
-                "iam:DeletePolicy",
-                "iam:GetPolicy",
-                "iam:GetPolicyVersion",
-                "iam:ListPolicies",
-                "iam:ListPolicyVersions"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMUsers",
-            "Effect": "Allow",
-            "Action": [
-                "iam:CreateUser",
-                "iam:DeleteUser",
-                "iam:GetLoginProfile",
-                "iam:GetUser",
-                "iam:ListGroupsForUser",
-                "iam:ListUsers"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMUserPolicies",
-            "Effect": "Allow",
-            "Action": [
-                "iam:AttachUserPolicy",
-                "iam:DetachUserPolicy",
-                "iam:DeleteUserPolicy",
-                "iam:GetUserPolicy",
-                "iam:ListAttachedUserPolicies",
-                "iam:PutUserPolicy"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMAccessKeys",
-            "Effect": "Allow",
-            "Action": [
-                "iam:CreateAccessKey",
-                "iam:DeleteAccessKey",
-                "iam:ListAccessKeys"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "IAMTagging",
-            "Effect": "Allow",
-            "Action": [
-                "iam:ListRoleTags",
-                "iam:ListPolicyTags",
-                "iam:TagRole",
-                "iam:TagPolicy",
-                "iam:TagUser",
-                "iam:UntagPolicy",
-                "iam:UntagRole",
-                "iam:UntagUser"
-            ],
-            "Resource": "*"
-        },
-        {
-            "Sid": "S3",
-            "Effect": "Allow",
-            "Action": [
-                "s3:CreateBucket",
-                "s3:PutObject",
-                "s3:GetObject",
-                "s3:PutBucketVersioning",
-                "s3:GetBucketVersioning",
-                "s3:GetObjectVersion",
-                "s3:PutEncryptionConfiguration",
-                "s3:GetEncryptionConfiguration",
-                "s3:PutBucketPublicAccessBlock",
-                "s3:ListBucket",
-                "s3:ListBucketVersions"
-            ],
-            "Resource": "*"
-        }
-    ]
-}
-```
+Use a principal in the brand-new management account that can:
+- create and manage AWS Organizations accounts and OUs
+- create CloudFormation stacks and StackSets
+- create IAM roles, policies, Lambda functions, and SSM parameters
+- manage the Stage 1 artifact S3 bucket
+
+For workshop setup, the simplest option is to use an isolated management account admin role rather than trying to trim this to a narrow policy before the initial bootstrap is stable.
 
 #### 3. Create AWS Access Keys for the newly created AWS User:
 1. Log into AWS Console
@@ -195,76 +88,78 @@ In your forked repository, go to **Settings** -> **Secrets and variables** -> **
 #### 5. Deploy Labs using GitHub Actions
 
 1. Go to the **Actions** tab in your forked repository
-2. Select **Deploy Labs** workflow (on the left sidebar)
-3. Click the **Run workflow** dropdown button (on the right side)
-4. Check the boxes for the labs you want to deploy:
-   - [X] CreatePolicyVersion Lab
-   - [ ] AssumeRole Lab
-   - [ ] PutUserPolicy Lab
-   - [ ] AttachRolePolicy Lab
-   - [ ] CreateAccessKey/CreateLoginProfile Lab
-   - [ ] UpdateAssumeRolePolicy Lab
+2. Run **Stage 1 Bootstrap Organization**
+3. Provide three unique email addresses for the `Dev`, `Staging`, and `Production` member accounts
+4. Wait for Stage 1 to complete and note the `WorkshopOuId` and artifact bucket in the workflow summary
+5. Run **Stage 2 Deploy Labs**
+6. Choose either:
+   - `suite` to deploy every lab across the workshop OU
+   - a single lab name such as `createpolicyversion` to deploy one lab module
+7. Leave `lab_prefix` as `aws-lab` unless you need a different naming prefix
+8. Set the flag values for the lab or suite deployment and start the workflow
 
-5. Click the green **Run workflow** button to start deployment
+The Stage 2 workflow uploads the CloudFormation templates to the artifact bucket and creates the required StackSets. The workflow summary includes the entry role names and flag parameter paths for each deployed lab.
 
+#### 6. Retrieve Lab Credentials
 
-The deployment typically takes 1-2 minutes. You can watch the progress in the workflow run page.
+After Stage 2 completes, use the entry role name from the workflow summary and assume that role in the target member account:
 
-#### 4. Retrieve Lab Credentials
+```bash
+ROLE_ARN="arn:aws:iam::ACCOUNT_ID:role/aws-lab-<labname>-entry"
+CREDS=$(aws sts assume-role --role-arn "$ROLE_ARN" --role-session-name lab-session --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)
+export AWS_ACCESS_KEY_ID=$(echo "$CREDS" | awk '{print $1}')
+export AWS_SECRET_ACCESS_KEY=$(echo "$CREDS" | awk '{print $2}')
+export AWS_SESSION_TOKEN=$(echo "$CREDS" | awk '{print $3}')
+export AWS_DEFAULT_REGION="us-east-1"
+```
 
-After the workflow completes, check the **deployment summary** at the top of the workflow run page. The credentials will be formatted as ready-to-use export commands that you can copy and paste directly into your terminal.
+#### 7. Complete the Labs
 
-#### 5. Complete the Labs!
-
-Use the credentials to configure your AWS CLI and start the labs. See [Available Labs](#lab-modules) below for instructions and walkthroughs.
+Use the assumed-role credentials to complete the exercises. See [Available Labs](#lab-modules) below for instructions and walkthroughs.
 
 #### 6. Destroy Labs When Done
 
 To avoid AWS costs, destroy the labs when you're finished:
 
 1. Go to **Actions** tab in your repository
-2. Select **Destroy Labs** workflow (on the left sidebar)
-3. Click **Run workflow**
-4. Click **Run workflow** button to confirm
-
-**Note:** Terraform will automatically detect which resources were deployed using the S3 remote state. No need to select individual labs - the state file tracks everything!
+2. Select **Stage 2 Destroy Labs** (on the left sidebar)
+3. Choose either `suite` or the single lab deployment you want to remove
+4. Click **Run workflow**
 
 ### Alternative: Local Deployment
 
-If you prefer to deploy locally:
+If you prefer to deploy locally, use the same two CloudFormation stages from the management account:
 
 ```bash
-# Clone your fork
-git clone https://github.com/YOUR_USERNAME/specter-aws-lab.git
-cd specter-aws-lab
+aws cloudformation deploy \
+  --stack-name aws-labs-stage1-org-bootstrap \
+  --template-file cloudformation/stage1/org-bootstrap.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    WorkshopOuName=Workshop \
+    AccountNamePrefix=AWS-Labs \
+    DevAccountEmail=dev@example.com \
+    StagingAccountEmail=staging@example.com \
+    ProductionAccountEmail=prod@example.com
 
-# Configure AWS credentials
-export AWS_ACCESS_KEY_ID="your-key"
-export AWS_SECRET_ACCESS_KEY="your-secret"
+aws s3 cp cloudformation/stage2/ s3://YOUR_ARTIFACT_BUCKET/cloudformation/stage2/ --recursive
 
-# Get your AWS Account ID
-AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-
-# Create S3 bucket for Terraform state (one-time setup)
-BUCKET_NAME="specter-lab-tfstate-${AWS_ACCOUNT_ID}"
-aws s3api create-bucket --bucket "$BUCKET_NAME" --region us-east-1
-aws s3api put-bucket-versioning --bucket "$BUCKET_NAME" --versioning-configuration Status=Enabled
-aws s3api put-public-access-block --bucket "$BUCKET_NAME" \
-  --public-access-block-configuration "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
-
-# Initialize Terraform with S3 backend
-terraform init \
-  -backend-config="bucket=$BUCKET_NAME" \
-  -backend-config="region=us-east-1"
-
-# Deploy labs
-terraform apply
-
-# Get credentials
-terraform output -json
+aws cloudformation deploy \
+  --stack-name aws-labs-stage2-suite \
+  --template-file cloudformation/stage2/management/suite-stacksets.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    WorkshopOuId=ou-xxxx-yyyyyyyy \
+    TemplateBaseUrl=https://YOUR_ARTIFACT_BUCKET.s3.us-east-1.amazonaws.com/cloudformation/stage2 \
+    DeploymentRegion=us-east-1 \
+    LabPrefix=aws-lab \
+    CreatePolicyVersionFlagValue=SPECTER:cr34t3_p0l1cy_v3rs10n_pwn3d \
+    AssumeRoleFlagValue=SPECTER:4ssum3_r0l3_trust_p0l1cy_pwn3d \
+    PutUserPolicyFlagValue=SPECTER:put_us3r_p0l1cy_3sc4l4t10n \
+    AttachRolePolicyFlagValue=SPECTER:4tt4ch_r0l3_p0l1cy_3xpl01t \
+    CreateCredentialsFlagValue=SPECTER:cr34t3_cr3d3nt14ls_h4ck3d \
+    UpdateAssumeRolePolicyFlagValue=SPECTER:upd4t3_trust_p0l1cy_pwn3d
 ```
-
-**Note:** The S3 bucket for state is automatically created and managed by GitHub Actions. For local use, you need to create it manually (see commands above) or use the same bucket.
 
 ## Lab Modules
 
@@ -274,7 +169,7 @@ terraform output -json
 |---|----------|----------------|------------------|-------------|
 | 1 | **CreatePolicyVersion** | `iam:CreatePolicyVersion` | [Instructions](docs/Labs/IAM-CreatePolicyVersion.md) | [Walkthrough](docs/Walkthroughs/IAM-CreatePolicyVersion.md) |
 | 2 | **AssumeRole** | `sts:AssumeRole` | [Instructions](docs/Labs/IAM-AssumeRole.md) | [Walkthrough](docs/Walkthroughs/IAM-AssumeRole.md) |
-| 3 | **PutUserPolicy** | `iam:PutUserPolicy` | [Instructions](docs/Labs/IAM-PutUserPolicy.md) | [Walkthrough](docs/Walkthroughs/IAM-PutUserPolicy.md) |
+| 3 | **PutUserPolicy** | `iam:PutRolePolicy` | [Instructions](docs/Labs/IAM-PutUserPolicy.md) | [Walkthrough](docs/Walkthroughs/IAM-PutUserPolicy.md) |
 | 4 | **AttachRolePolicy** | `iam:AttachRolePolicy` | [Instructions](docs/Labs/IAM-AttachRolePolicy.md) | [Walkthrough](docs/Walkthroughs/IAM-AttachRolePolicy.md) |
 | 5 | **CreateCredentials** | `iam:CreateAccessKey`<br>`iam:CreateLoginProfile` | [Instructions](docs/Labs/IAM-CreateCredentials.md) | [Walkthrough](docs/Walkthroughs/IAM-CreateCredentials.md) |
 | 6 | **UpdateAssumeRolePolicy** | `iam:UpdateAssumeRolePolicy` | [Instructions](docs/Labs/IAM-UpdateAssumeRolePolicy.md) | [Walkthrough](docs/Walkthroughs/IAM-UpdateAssumeRolePolicy.md) |
@@ -288,7 +183,7 @@ Exploit `iam:CreatePolicyVersion` to modify a managed policy and grant yourself 
 Discover and assume an IAM role with overly permissive trust policies to escalate privileges.
 
 #### 3. PutUserPolicy
-Use `iam:PutUserPolicy` to attach a new inline policy to your own user, granting elevated permissions.
+Use `iam:PutRolePolicy` to attach a new inline policy to your own entry role, granting elevated permissions.
 
 #### 4. AttachRolePolicy
 Attach a managed policy to a role you can assume, escalating your privileges through role assumption.
@@ -303,22 +198,11 @@ Modify a role's trust policy to allow yourself to assume it, gaining access to t
 
 **With GitHub Actions (Recommended):**
 
-Simply check the boxes for the labs you want when running the workflow - no file editing required!
+Run **Stage 2 Deploy Labs** and choose either `suite` or a single module name.
 
 **For Local Deployment:**
 
-Create a `terraform.tfvars` file:
-
-```hcl
-enable_createpolicyversion_lab = true
-enable_assumerole_lab = true
-enable_putuserpolicy_lab = true
-enable_attachrolepolicy_lab = true
-enable_createcredentials_lab = true
-enable_updateassumerolepolicy_lab = true
-```
-
-Or edit `variables.tf` to change the default values to `true` for the labs you want.
+Deploy either `cloudformation/stage2/management/single-lab-stackset.yaml` or `cloudformation/stage2/management/suite-stacksets.yaml` with the required flag parameters.
 
 ### Coming Soon
 
@@ -335,40 +219,38 @@ Or edit `variables.tf` to change the default values to `true` for the labs you w
 
 ### Retrieving Lab Credentials
 
-After deploying with GitHub Actions or locally, retrieve credentials:
+After deploying with GitHub Actions or locally, retrieve the entry role details:
 
 **Via GitHub Actions:**
 - Check the deployment summary at the top of the workflow run page
-- Credentials will be formatted as export commands in code blocks ready to copy and paste
+- Use the listed entry role names and target member account IDs
 
-**Via Local Terraform:**
+**Via Local CloudFormation:**
 ```bash
-# View all lab outputs
-terraform output
-
-# Get specific lab credentials (add -json for sensitive values)
-terraform output -json createpolicyversion_access_key_id
-terraform output -json createpolicyversion_secret_access_key
-
-# Export all outputs to a file
-terraform output -json > lab-credentials.json
+# Inspect the Stage 2 management stack outputs
+aws cloudformation describe-stacks \
+  --stack-name aws-labs-stage2-suite \
+  --query 'Stacks[0].Outputs'
 ```
 
 **Lab-Specific Outputs:**
 
 Each enabled lab provides outputs in this format: `<labname>_<output>`. For example:
-- `createpolicyversion_user_name`
-- `createpolicyversion_access_key_id`
-- `createpolicyversion_secret_access_key`
-- `assumerole_user_name`
-- `assumerole_access_key_id`
-- etc.
+- `createpolicyversion_entry_role_arn`
+- `createpolicyversion_flag_parameter_name`
+- `assumerole_entry_role_arn`
+- `assumerole_privileged_role_arn`
+- `createcredentials_privileged_user_name`
+- `updateassumerolepolicy_privileged_role_name`
 
-### Configuring AWS CLI for Lab User
+### Configuring AWS CLI for the Lab Entry Role
 
 ```bash
-export AWS_ACCESS_KEY_ID="<access_key_from_output>"
-export AWS_SECRET_ACCESS_KEY="<secret_key_from_output>"
+ROLE_ARN="arn:aws:iam::ACCOUNT_ID:role/aws-lab-<labname>-entry"
+CREDS=$(aws sts assume-role --role-arn "$ROLE_ARN" --role-session-name lab-session --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)
+export AWS_ACCESS_KEY_ID=$(echo "$CREDS" | awk '{print $1}')
+export AWS_SECRET_ACCESS_KEY=$(echo "$CREDS" | awk '{print $2}')
+export AWS_SESSION_TOKEN=$(echo "$CREDS" | awk '{print $3}')
 export AWS_DEFAULT_REGION="us-east-1"
 
 # Verify identity
@@ -377,31 +259,14 @@ aws sts get-caller-identity
 
 ### Retrieving the Flag
 
-Each lab has its own unique flag stored in a lab-specific IAM role. After successfully escalating privileges, retrieve the flag using the role name for your specific lab:
-
-**Flag Role Naming Pattern:** `specter-lab-<labname>-flag-holder`
-
-Examples:
-- CreatePolicyVersion: `specter-lab-createpolicyversion-flag-holder`
-- AssumeRole: `specter-lab-assumerole-flag-holder`
-- PutUserPolicy: `specter-lab-putuserpolicy-flag-holder`
-- AttachRolePolicy: `specter-lab-attachrolepolicy-flag-holder`
-- CreateCredentials: `specter-lab-createcredentials-flag-holder`
-- UpdateAssumeRolePolicy: `specter-lab-updateassumerolepolicy-flag-holder`
+Each lab has its own unique flag stored in SSM Parameter Store. After successfully escalating privileges, retrieve the flag from the lab-specific SecureString parameter:
 
 ```bash
-# Replace <labname> with your specific lab (e.g., createpolicyversion, assumerole)
-aws iam get-role \
-  --role-name specter-lab-<labname>-flag-holder \
-  --query 'Role.Tags[?Key==`flag`].Value' \
+# Replace <lab-prefix> and <labname> with your deployment values
+aws ssm get-parameter \
+  --name /aws-labs/<lab-prefix>/<labname>/flag \
+  --with-decryption \
   --output text
-```
-
-Or to see the full message with lab information:
-
-```bash
-aws iam list-role-tags \
-  --role-name specter-lab-<labname>-flag-holder
 ```
 
 ## Security Considerations
@@ -413,7 +278,7 @@ aws iam list-role-tags \
 - Regularly review CloudTrail logs for unexpected activity
 - Set up billing alerts to prevent unexpected costs
 - Use AWS Organizations SCPs to enforce account boundaries
-- Destroy resources when not in use: `terraform destroy`
+- Destroy Stage 2 deployments when not in use
 
 ### For Lab Students
 
@@ -429,7 +294,7 @@ All lab activity is logged via AWS CloudTrail. To monitor lab usage:
 ```bash
 # View recent IAM API calls
 aws cloudtrail lookup-events \
-  --lookup-attributes AttributeKey=Username,AttributeValue=specter-lab-createpolicyversion-user \
+  --lookup-attributes AttributeKey=Username,AttributeValue=aws-lab-createpolicyversion-user \
   --max-results 50
 ```
 
@@ -441,61 +306,49 @@ aws cloudtrail lookup-events \
 
 **Via GitHub Actions (Recommended):**
 1. Go to **Actions** tab in your repository
-2. Select **Destroy Labs** workflow (left sidebar)
+2. Select **Stage 2 Destroy Labs** workflow (left sidebar)
 3. Click **Run workflow**
-4. Click **Run workflow** button to confirm
+4. Select either `suite` or the individual lab deployment you want to remove
+5. Click **Run workflow** button to confirm
 
-The destroy process will automatically remove all lab resources tracked in the Terraform state from your AWS account.
-
-**Via Local Terraform:**
-```bash
-terraform destroy
-```
-
-**Note:** Thanks to S3 remote state tracking, Terraform automatically knows which resources were deployed. You don't need to remember or specify which labs to destroy - the state file handles this for you!
+The destroy process deletes the Stage 2 CloudFormation management stack, which in turn removes the StackSets and the lab resources in the member accounts.
 
 ### State Management
 
-This project uses **S3 remote state** to track deployed resources across GitHub Actions runs. This ensures:
+This project uses an **artifact bucket plus CloudFormation StackSets** to distribute templates across the workshop OU. This ensures:
 
-- **Proper destruction**: Terraform knows exactly what resources were created
-- **State persistence**: State survives between workflow runs
-- **Version history**: S3 versioning provides state file history
+- **AWS-native orchestration**: The management account controls lab deployment through CloudFormation
+- **Template distribution**: Stage 2 uploads the account-level templates to S3 before creating StackSets
+- **Version history**: S3 versioning preserves the uploaded templates over time
 
-**State Bucket Details:**
-- **Name**: `specter-lab-tfstate-{AWS_ACCOUNT_ID}`
+**Artifact Bucket Details:**
+- **Name**: Created by Stage 1 or supplied as `ArtifactBucketName`
 - **Location**: Same region as labs (us-east-1)
 - **Features**: Versioning enabled, encryption enabled, public access blocked
-- **Lifecycle**: Created automatically by GitHub Actions on first run
+- **Lifecycle**: Created by Stage 1 and reused by Stage 2 deployments
 
-**Important:** The S3 state bucket is NOT automatically deleted when you destroy labs. This is intentional to preserve state history. To fully clean up:
+**Important:** The artifact bucket is not deleted by Stage 2 teardown. Remove it only after you are done with the lab environment permanently.
 
-```bash
-# List the bucket name
-aws sts get-caller-identity --query Account --output text
-
-# Delete the state bucket (optional - only if you're done with the labs permanently)
-aws s3 rb s3://specter-lab-tfstate-YOUR_ACCOUNT_ID --force
-```
+Stage 1 is intended to be long-lived. Destroy Stage 2 stacks routinely, and remove Stage 1 only when you want to dismantle the entire workshop organization.
 
 ## Contributing
 
-Contributions are welcome! To add a new lab module:
+Contributions are welcome. To add a new lab module:
 
-### 1. Create Module Infrastructure
+### 1. Create Account-Level CloudFormation Template
 
-Create a new module directory: `modules/iam-privesc-<technique>/`
+Create a new template in `cloudformation/stage2/account-templates/`.
 
-Include the following files:
-- `main.tf` - IAM resources for the lab
-- `variables.tf` - Module variables (lab_prefix, etc.)
-- `outputs.tf` - Output credentials (user_name, access_key_id, secret_access_key)
+Include:
+- IAM resources for the lab
+- a `FlagValue` parameter stored through the shared SecureString custom resource
+- outputs for the entry role and any target principals
 
-### 2. Add Root Configuration
+### 2. Add Management-Plane Deployment Wiring
 
-- Add module invocation in root `main.tf` with count-based enablement
-- Add enable/disable variable in root `variables.tf` (e.g., `enable_<technique>_lab`)
-- Add module outputs in root `outputs.tf` for credentials
+- Add the new template to `cloudformation/stage2/management/single-lab-stackset.yaml`
+- Add it to `cloudformation/stage2/management/suite-stacksets.yaml` with the required flag parameter
+- Keep the provider export names aligned with the shared `common-resources.yaml` template
 
 ### 3. Create Documentation
 
@@ -507,17 +360,16 @@ Create lab documentation in the following locations:
 - Explain the attack scenario
 - Document mitigation strategies
 
-**Walkthrough**: `docs/Walkthroughs/IAM-<Technique>.md` or `modules/iam-privesc-<technique>/SOLUTION.md`
+**Walkthrough**: `docs/Walkthroughs/IAM-<Technique>.md`
 - Step-by-step exploitation guide
 - CLI commands with expected outputs
-- Flag retrieval instructions
+- Flag retrieval instructions using `aws ssm get-parameter --with-decryption`
 
 ### 4. Update Workflows
 
-Add the new lab to `.github/workflows/deploy.yml`:
-- Add checkbox input for the lab
-- Add `-var` flag in Terraform plan/apply steps
-- Add `print_lab_exports` call with paths to instructions and walkthrough
+- Add the new lab to `.github/workflows/deploy-stage2.yml`
+- Add the corresponding suite flag input and single-lab mode support as needed
+- Update the workflow summary output if the lab needs special operator guidance
 
 ### 5. Update README
 
@@ -534,9 +386,8 @@ Test your lab locally, then submit a pull request with:
 
 - [AWS IAM Privilege Escalation Techniques](https://rhinosecuritylabs.com/aws/aws-privilege-escalation-methods-mitigation/)
 - [AWS Security Documentation](https://docs.aws.amazon.com/security/)
-- [Terraform AWS Provider Documentation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs)
+- [AWS CloudFormation Documentation](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/Welcome.html)
 
 ## License
 
 This project is for educational purposes only. Use responsibly and only in authorized environments.
-

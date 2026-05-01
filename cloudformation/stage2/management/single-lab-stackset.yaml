@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Deploy a single AWS Labs module to all accounts in the workshop OU using StackSets.
+
+Parameters:
+  WorkshopOuId:
+    Type: String
+  TemplateBaseUrl:
+    Type: String
+  DeploymentRegion:
+    Type: String
+    Default: us-east-1
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  LabName:
+    Type: String
+    AllowedValues:
+      - createpolicyversion
+      - assumerole
+      - putuserpolicy
+      - attachrolepolicy
+      - createcredentials
+      - updateassumerolepolicy
+  FlagValue:
+    Type: String
+    NoEcho: true
+
+Mappings:
+  LabTemplateMap:
+    createpolicyversion:
+      TemplateFile: createpolicyversion.yaml
+    assumerole:
+      TemplateFile: assumerole.yaml
+    putuserpolicy:
+      TemplateFile: putuserpolicy.yaml
+    attachrolepolicy:
+      TemplateFile: attachrolepolicy.yaml
+    createcredentials:
+      TemplateFile: createcredentials.yaml
+    updateassumerolepolicy:
+      TemplateFile: updateassumerolepolicy.yaml
+
+Resources:
+  CommonResourcesStackSet:
+    Type: AWS::CloudFormation::StackSet
+    Properties:
+      StackSetName: !Sub 'aws-labs-${LabName}-common'
+      Description: Shared providers for the selected AWS Labs deployment
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: ProviderNamePrefix
+          ParameterValue: !Sub 'aws-labs-${LabName}'
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub '${TemplateBaseUrl}/account-templates/common-resources.yaml'
+
+  LabStackSet:
+    Type: AWS::CloudFormation::StackSet
+    DependsOn: CommonResourcesStackSet
+    Properties:
+      StackSetName: !Sub 'aws-labs-${LabName}'
+      Description: !Sub 'AWS Labs module ${LabName}'
+      PermissionModel: SERVICE_MANAGED
+      CallAs: SELF
+      AutoDeployment:
+        Enabled: true
+        RetainStacksOnAccountRemoval: false
+      ManagedExecution:
+        Active: true
+      Capabilities:
+        - CAPABILITY_NAMED_IAM
+      OperationPreferences:
+        FailureToleranceCount: 0
+        MaxConcurrentCount: 1
+      Parameters:
+        - ParameterKey: LabPrefix
+          ParameterValue: !Ref LabPrefix
+        - ParameterKey: FlagValue
+          ParameterValue: !Ref FlagValue
+        - ParameterKey: SecureParameterProviderExportName
+          ParameterValue: !Sub 'aws-labs-${LabName}-SecureParameterProviderArn'
+        - ParameterKey: IamCleanupProviderExportName
+          ParameterValue: !Sub 'aws-labs-${LabName}-IamCleanupProviderArn'
+      StackInstancesGroup:
+        - DeploymentTargets:
+            OrganizationalUnitIds:
+              - !Ref WorkshopOuId
+          Regions:
+            - !Ref DeploymentRegion
+      TemplateURL: !Sub
+        - '${TemplateBaseUrl}/account-templates/${TemplateFile}'
+        - TemplateFile: !FindInMap [LabTemplateMap, !Ref LabName, TemplateFile]
+
+Outputs:
+  CommonStackSetName:
+    Value: !Sub 'aws-labs-${LabName}-common'
+  LabStackSetName:
+    Value: !Sub 'aws-labs-${LabName}'

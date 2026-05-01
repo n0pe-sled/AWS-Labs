@@ -1,0 +1,246 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AWS Labs - IAM privilege escalation via AttachRolePolicy.
+
+Parameters:
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  FlagValue:
+    Type: String
+    NoEcho: true
+  SecureParameterProviderExportName:
+    Type: String
+  IamCleanupProviderExportName:
+    Type: String
+
+Resources:
+  FlagParameter:
+    Type: Custom::SecureParameter
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref SecureParameterProviderExportName
+      Name: !Sub '/aws-labs/${LabPrefix}/attachrolepolicy/flag'
+      Value: !Ref FlagValue
+      LabName: AttachRolePolicy
+
+  TargetRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-attachrolepolicy-role-boundary'
+      Description: Permission boundary for the target role in AttachRolePolicy lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowFlagRetrieval
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/attachrolepolicy/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - ssm:GetParameter
+              - kms:Decrypt
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  EntryRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-attachrolepolicy-entry-boundary'
+      Description: Permission boundary for the entry role in AttachRolePolicy lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowEscalationVector
+            Effect: Allow
+            Action:
+              - iam:AttachRolePolicy
+            Resource: '*'
+          - Sid: AllowAssumeRole
+            Effect: Allow
+            Action:
+              - sts:AssumeRole
+            Resource: '*'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - iam:AttachRolePolicy
+              - sts:AssumeRole
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  TargetRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-attachrolepolicy-target'
+      Description: Target role for AttachRolePolicy privilege escalation lab
+      PermissionsBoundary: !Ref TargetRoleBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub '${LabPrefix}-attachrolepolicy-initial'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: MinimalPermissions
+                Effect: Allow
+                Action:
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRolePolicies
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LabPrefix}-attachrolepolicy-target'
+      Tags:
+        - Key: LabExercise
+          Value: AttachRolePolicy
+
+  EntryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-attachrolepolicy-entry'
+      Description: Entry role with limited permissions for AttachRolePolicy lab
+      Path: /
+      PermissionsBoundary: !Ref EntryRoleBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub '${LabPrefix}-attachrolepolicy-entry-policy'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DescribeSelf
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LabPrefix}-attachrolepolicy-entry'
+              - Sid: DiscoverRoles
+                Effect: Allow
+                Action:
+                  - iam:ListRoles
+                  - iam:GetRole
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                Resource: '*'
+              - Sid: EscalationVector
+                Effect: Allow
+                Action:
+                  - iam:AttachRolePolicy
+                Resource: !GetAtt TargetRole.Arn
+              - Sid: AssumeTargetRole
+                Effect: Allow
+                Action:
+                  - sts:AssumeRole
+                Resource: !GetAtt TargetRole.Arn
+              - Sid: ListPolicies
+                Effect: Allow
+                Action:
+                  - iam:ListPolicies
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                Resource: '*'
+      Tags:
+        - Key: LabExercise
+          Value: AttachRolePolicy
+
+  FlagAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-attachrolepolicy-flag-access'
+      Description: Policy the student attaches to gain flag access
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadFlagFromParameterStore
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/attachrolepolicy/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+  EscalatedPermissionsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-attachrolepolicy-escalated'
+      Description: Permissions the role should have after successful privilege escalation
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadFlagFromParameterStore
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/attachrolepolicy/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+  AttachedPolicyCleanup:
+    Type: Custom::AttachedPolicyCleanup
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref IamCleanupProviderExportName
+      Action: DetachRolePolicies
+      RoleName: !Ref TargetRole
+      PhysicalId: !Sub '${LabPrefix}-attachrolepolicy-attached-policy-cleanup'
+
+Outputs:
+  EntryRoleName:
+    Value: !Ref EntryRole
+  EntryRoleArn:
+    Value: !GetAtt EntryRole.Arn
+  TargetRoleArn:
+    Value: !GetAtt TargetRole.Arn
+  TargetRoleName:
+    Value: !Ref TargetRole
+  FlagAccessPolicyArn:
+    Value: !Ref FlagAccessPolicy
+  FlagParameterName:
+    Value: !Sub '/aws-labs/${LabPrefix}/attachrolepolicy/flag'

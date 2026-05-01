@@ -1,0 +1,185 @@
+name: Stage 2 Deploy Labs
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: 'Deploy a single lab module or the full suite'
+        required: true
+        default: suite
+        type: choice
+        options:
+          - suite
+          - createpolicyversion
+          - assumerole
+          - putuserpolicy
+          - attachrolepolicy
+          - createcredentials
+          - updateassumerolepolicy
+      lab_prefix:
+        description: 'Prefix applied to lab resources in every member account'
+        required: true
+        default: aws-lab
+        type: string
+      flag_value:
+        description: 'Flag value used for single-lab deployments'
+        required: true
+        default: 'SPECTER:single_lab_flag'
+        type: string
+      createpolicyversion_flag:
+        description: 'Flag for CreatePolicyVersion when deployment mode is suite'
+        required: true
+        default: 'SPECTER:cr34t3_p0l1cy_v3rs10n_pwn3d'
+        type: string
+      assumerole_flag:
+        description: 'Flag for AssumeRole when deployment mode is suite'
+        required: true
+        default: 'SPECTER:4ssum3_r0l3_trust_p0l1cy_pwn3d'
+        type: string
+      putuserpolicy_flag:
+        description: 'Flag for PutUserPolicy when deployment mode is suite'
+        required: true
+        default: 'SPECTER:put_us3r_p0l1cy_3sc4l4t10n'
+        type: string
+      attachrolepolicy_flag:
+        description: 'Flag for AttachRolePolicy when deployment mode is suite'
+        required: true
+        default: 'SPECTER:4tt4ch_r0l3_p0l1cy_3xpl01t'
+        type: string
+      createcredentials_flag:
+        description: 'Flag for CreateCredentials when deployment mode is suite'
+        required: true
+        default: 'SPECTER:cr34t3_cr3d3nt14ls_h4ck3d'
+        type: string
+      updateassumerolepolicy_flag:
+        description: 'Flag for UpdateAssumeRolePolicy when deployment mode is suite'
+        required: true
+        default: 'SPECTER:upd4t3_trust_p0l1cy_pwn3d'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  STAGE1_STACK_NAME: aws-labs-stage1-org-bootstrap
+
+jobs:
+  deploy:
+    name: Deploy AWS Labs With StackSets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve Stage 1 outputs
+        run: |
+          OUTPUTS=$(aws cloudformation describe-stacks \
+            --stack-name "${STAGE1_STACK_NAME}" \
+            --query 'Stacks[0].Outputs' \
+            --output json)
+
+          output() {
+            local key=$1
+            echo "$OUTPUTS" | jq -r ".[] | select(.OutputKey==\"${key}\") | .OutputValue"
+          }
+
+          echo "WORKSHOP_OU_ID=$(output WorkshopOuId)" >> "$GITHUB_ENV"
+          echo "DEV_ACCOUNT_ID=$(output DevAccountId)" >> "$GITHUB_ENV"
+          echo "STAGING_ACCOUNT_ID=$(output StagingAccountId)" >> "$GITHUB_ENV"
+          echo "PRODUCTION_ACCOUNT_ID=$(output ProductionAccountId)" >> "$GITHUB_ENV"
+          echo "ARTIFACT_BUCKET=$(output ArtifactBucketName)" >> "$GITHUB_ENV"
+
+      - name: Validate management templates
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/stage2/management/single-lab-stackset.yaml >/dev/null
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/stage2/management/suite-stacksets.yaml >/dev/null
+
+      - name: Upload Stage 2 templates
+        run: |
+          aws s3 cp cloudformation/stage2/ "s3://${ARTIFACT_BUCKET}/cloudformation/stage2/" --recursive
+          echo "TEMPLATE_BASE_URL=https://${ARTIFACT_BUCKET}.s3.${AWS_REGION}.amazonaws.com/cloudformation/stage2" >> "$GITHUB_ENV"
+
+      - name: Deploy Stage 2 stack
+        run: |
+          MODE="${{ github.event.inputs.deployment_mode }}"
+          if [ "$MODE" = "suite" ]; then
+            STACK_NAME="aws-labs-stage2-suite"
+            TEMPLATE_FILE="cloudformation/stage2/management/suite-stacksets.yaml"
+            PARAMS=(
+              WorkshopOuId=${WORKSHOP_OU_ID}
+              TemplateBaseUrl=${TEMPLATE_BASE_URL}
+              DeploymentRegion=${AWS_REGION}
+              LabPrefix=${{ github.event.inputs.lab_prefix }}
+              CreatePolicyVersionFlagValue=${{ github.event.inputs.createpolicyversion_flag }}
+              AssumeRoleFlagValue=${{ github.event.inputs.assumerole_flag }}
+              PutUserPolicyFlagValue=${{ github.event.inputs.putuserpolicy_flag }}
+              AttachRolePolicyFlagValue=${{ github.event.inputs.attachrolepolicy_flag }}
+              CreateCredentialsFlagValue=${{ github.event.inputs.createcredentials_flag }}
+              UpdateAssumeRolePolicyFlagValue=${{ github.event.inputs.updateassumerolepolicy_flag }}
+            )
+          else
+            STACK_NAME="aws-labs-stage2-${MODE}"
+            TEMPLATE_FILE="cloudformation/stage2/management/single-lab-stackset.yaml"
+            PARAMS=(
+              WorkshopOuId=${WORKSHOP_OU_ID}
+              TemplateBaseUrl=${TEMPLATE_BASE_URL}
+              DeploymentRegion=${AWS_REGION}
+              LabPrefix=${{ github.event.inputs.lab_prefix }}
+              LabName=${MODE}
+              FlagValue=${{ github.event.inputs.flag_value }}
+            )
+          fi
+
+          echo "DEPLOYED_MODE=${MODE}" >> "$GITHUB_ENV"
+          echo "STAGE2_STACK_NAME=${STACK_NAME}" >> "$GITHUB_ENV"
+
+          aws cloudformation deploy \
+            --stack-name "${STACK_NAME}" \
+            --template-file "${TEMPLATE_FILE}" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${PARAMS[@]}"
+
+      - name: Stage 2 summary
+        run: |
+          LAB_PREFIX="${{ github.event.inputs.lab_prefix }}"
+          MODE="${DEPLOYED_MODE}"
+
+          echo "### Stage 2 Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Management stack: \`${STAGE2_STACK_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Workshop OU: \`${WORKSHOP_OU_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dev Account ID: \`${DEV_ACCOUNT_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Staging Account ID: \`${STAGING_ACCOUNT_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production Account ID: \`${PRODUCTION_ACCOUNT_ID}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          print_single_lab() {
+            local lab=$1
+            local role_name="${LAB_PREFIX}-${lab}-entry"
+            local flag_path="/aws-labs/${LAB_PREFIX}/${lab}/flag"
+            echo "#### ${lab}" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Entry role name: \`${role_name}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Flag parameter: \`${flag_path}\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [ "$MODE" = "suite" ]; then
+            for lab in createpolicyversion assumerole putuserpolicy attachrolepolicy createcredentials updateassumerolepolicy; do
+              print_single_lab "$lab"
+            done
+          else
+            print_single_lab "$MODE"
+          fi

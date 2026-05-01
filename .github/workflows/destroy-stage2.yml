@@ -1,0 +1,57 @@
+name: Stage 2 Destroy Labs
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: 'Destroy a single lab deployment or the full suite'
+        required: true
+        default: suite
+        type: choice
+        options:
+          - suite
+          - createpolicyversion
+          - assumerole
+          - putuserpolicy
+          - attachrolepolicy
+          - createcredentials
+          - updateassumerolepolicy
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  destroy:
+    name: Destroy AWS Labs StackSets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Delete Stage 2 management stack
+        run: |
+          MODE="${{ github.event.inputs.deployment_mode }}"
+          if [ "$MODE" = "suite" ]; then
+            STACK_NAME="aws-labs-stage2-suite"
+          else
+            STACK_NAME="aws-labs-stage2-${MODE}"
+          fi
+
+          echo "STACK_NAME=${STACK_NAME}" >> "$GITHUB_ENV"
+
+          aws cloudformation delete-stack --stack-name "${STACK_NAME}"
+          aws cloudformation wait stack-delete-complete --stack-name "${STACK_NAME}"
+
+      - name: Stage 2 destruction summary
+        run: |
+          echo "### Stage 2 Destroyed" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Removed management stack: \`${STACK_NAME}\`" >> "$GITHUB_STEP_SUMMARY"

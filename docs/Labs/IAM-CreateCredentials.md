@@ -35,15 +35,14 @@ Both vulnerabilities occur when an IAM principal has permissions to create crede
 ## Resources Created
 
 - `aws_iam_user.privileged_user`: A user with elevated permissions but NO active credentials
-- `aws_iam_user_policy.privileged_user_policy`: Policy granting access to the flag
-- `aws_iam_user.vulnerable_user`: An IAM user with credential creation permissions
-- `aws_iam_user_policy.vulnerable_user_policy`: Policy with escalation vectors
-- `aws_iam_access_key.vulnerable_user`: Access credentials for the attacker
+- `aws_iam_user_policy.privileged_user_policy`: Policy granting access to the SSM flag parameter
+- `aws_iam_role.entry_role`: An IAM role with credential creation permissions
+- `aws_iam_role_policy.entry_role_policy`: Policy with escalation vectors
 
 ## Initial Setup
 
 **Privileged User (Target)**:
-- Has permissions to read the flag from IAM role tags
+- Has permissions to read the flag from SSM Parameter Store
 - Has NO access keys initially
 - Has NO login profile (console password) initially
 - Cannot be accessed directly by the attacker

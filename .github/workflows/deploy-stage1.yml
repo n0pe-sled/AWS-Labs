@@ -1,0 +1,94 @@
+name: Stage 1 Bootstrap Organization
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev_account_email:
+        description: 'Email address for the Dev account'
+        required: true
+        type: string
+      staging_account_email:
+        description: 'Email address for the Staging account'
+        required: true
+        type: string
+      production_account_email:
+        description: 'Email address for the Production account'
+        required: true
+        type: string
+      account_name_prefix:
+        description: 'Prefix used for member account names'
+        required: true
+        default: 'AWS-Labs'
+        type: string
+      artifact_bucket_name:
+        description: 'Optional S3 bucket name for CloudFormation artifacts'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  STAGE1_STACK_NAME: aws-labs-stage1-org-bootstrap
+
+jobs:
+  deploy:
+    name: Bootstrap Workshop Organization
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Validate Stage 1 template
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/stage1/org-bootstrap.yaml >/dev/null
+
+      - name: Deploy Stage 1 stack
+        run: |
+          PARAMS=(
+            WorkshopOuName=Workshop
+            AccountNamePrefix=${{ github.event.inputs.account_name_prefix }}
+            DevAccountEmail=${{ github.event.inputs.dev_account_email }}
+            StagingAccountEmail=${{ github.event.inputs.staging_account_email }}
+            ProductionAccountEmail=${{ github.event.inputs.production_account_email }}
+            ArtifactBucketName=${{ github.event.inputs.artifact_bucket_name }}
+          )
+
+          aws cloudformation deploy \
+            --stack-name "${STAGE1_STACK_NAME}" \
+            --template-file cloudformation/stage1/org-bootstrap.yaml \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides "${PARAMS[@]}"
+
+      - name: Stage 1 summary
+        run: |
+          OUTPUTS=$(aws cloudformation describe-stacks \
+            --stack-name "${STAGE1_STACK_NAME}" \
+            --query 'Stacks[0].Outputs' \
+            --output json)
+
+          output() {
+            local key=$1
+            echo "$OUTPUTS" | jq -r ".[] | select(.OutputKey==\"${key}\") | .OutputValue"
+          }
+
+          echo "### Stage 1 Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Organization ID: \`$(output OrganizationId)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Workshop OU ID: \`$(output WorkshopOuId)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dev Account ID: \`$(output DevAccountId)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Staging Account ID: \`$(output StagingAccountId)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production Account ID: \`$(output ProductionAccountId)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Artifact Bucket: \`$(output ArtifactBucketName)\`" >> "$GITHUB_STEP_SUMMARY"

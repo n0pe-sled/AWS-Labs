@@ -1,0 +1,139 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: AWS Labs - IAM privilege escalation via PutRolePolicy.
+
+Parameters:
+  LabPrefix:
+    Type: String
+    Default: aws-lab
+  FlagValue:
+    Type: String
+    NoEcho: true
+  SecureParameterProviderExportName:
+    Type: String
+  IamCleanupProviderExportName:
+    Type: String
+
+Resources:
+  FlagParameter:
+    Type: Custom::SecureParameter
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref SecureParameterProviderExportName
+      Name: !Sub '/aws-labs/${LabPrefix}/putuserpolicy/flag'
+      Value: !Ref FlagValue
+      LabName: PutUserPolicy
+
+  PermissionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-putuserpolicy-boundary'
+      Description: Permission boundary for PutUserPolicy lab
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowIAMReadOperations
+            Effect: Allow
+            Action:
+              - iam:Get*
+              - iam:List*
+            Resource: '*'
+          - Sid: AllowEscalationVector
+            Effect: Allow
+            Action:
+              - iam:PutRolePolicy
+            Resource: !Sub 'arn:${AWS::Partition}:iam::*:role/*'
+          - Sid: AllowFlagRetrieval
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/putuserpolicy/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+          - Sid: AllowSTSOperations
+            Effect: Allow
+            Action:
+              - sts:GetCallerIdentity
+            Resource: '*'
+          - Sid: DenyAllOtherServices
+            Effect: Deny
+            NotAction:
+              - iam:Get*
+              - iam:List*
+              - iam:PutRolePolicy
+              - ssm:GetParameter
+              - kms:Decrypt
+              - sts:GetCallerIdentity
+            Resource: '*'
+
+  EntryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LabPrefix}-putuserpolicy-entry'
+      Description: Entry role with limited permissions for PutUserPolicy lab
+      Path: /
+      PermissionsBoundary: !Ref PermissionBoundary
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: !Sub '${LabPrefix}-putuserpolicy-initial'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DescribeSelf
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:ListRolePolicies
+                  - iam:GetRolePolicy
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LabPrefix}-putuserpolicy-entry'
+              - Sid: EscalationVector
+                Effect: Allow
+                Action:
+                  - iam:PutRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LabPrefix}-putuserpolicy-entry'
+      Tags:
+        - Key: LabExercise
+          Value: PutUserPolicy
+
+  EscalatedPermissionsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${LabPrefix}-putuserpolicy-escalated'
+      Description: Permissions the user should gain after successful privilege escalation
+      Path: /
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ReadFlagFromParameterStore
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - kms:Decrypt
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/aws-labs/${LabPrefix}/putuserpolicy/flag'
+              - !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/aws/ssm'
+
+  InlinePolicyCleanup:
+    Type: Custom::RoleInlinePolicyCleanup
+    Properties:
+      ServiceToken:
+        Fn::ImportValue: !Ref IamCleanupProviderExportName
+      Action: DeleteRoleInlinePolicies
+      RoleName: !Ref EntryRole
+      PhysicalId: !Sub '${LabPrefix}-putuserpolicy-inline-cleanup'
+
+Outputs:
+  EntryRoleName:
+    Value: !Ref EntryRole
+  EntryRoleArn:
+    Value: !GetAtt EntryRole.Arn
+  FlagParameterName:
+    Value: !Sub '/aws-labs/${LabPrefix}/putuserpolicy/flag'
